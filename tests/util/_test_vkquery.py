@@ -31,6 +31,8 @@ class TestVkQuery(TestCase):
             subprocess.TimeoutExpired("python", 30),
             OSError("no python"),
             subprocess.CompletedProcess([], 0, stdout="driver noise", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="5", stderr=""),  # valid JSON, wrong shape
+            subprocess.CompletedProcess([], 0, stdout="{}", stderr=""),
         )
         for failure in failures:
             vkquery._query.cache_clear()

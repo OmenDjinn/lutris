@@ -438,8 +438,9 @@ def _query() -> dict[str, Any]:
                 timeout=30,
                 check=True,
             )
-            data: dict[str, Any] = json.loads(result.stdout)
-            return data
+            data = json.loads(result.stdout)
+            if isinstance(data, dict) and {"supported", "api_version", "devices"} <= data.keys():
+                return data
         except (OSError, ValueError, subprocess.SubprocessError):
             pass  # fall back to asking in this process
     return _query_in_process()
