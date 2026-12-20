@@ -1154,14 +1154,14 @@ class Game:
         if self.game_thread.return_code == "127":
             # Error missing shared lib
             error = "error while loading shared lib"
-            error_lines = strings.lookup_strings_in_text(error, self.game_thread.stdout)
+            error_lines = strings.lookup_strings_in_text(error, self.game_thread.stdout_for_error_scan)
             if error_lines:
                 raise RuntimeError(_("<b>Error: Missing shared library.</b>\n\n%s") % error_lines[0])
 
         if self.game_thread.return_code == "1":
             # Error Wine version conflict
             error = "maybe the wrong wineserver"
-            if strings.lookup_strings_in_text(error, self.game_thread.stdout):
+            if strings.lookup_strings_in_text(error, self.game_thread.stdout_for_error_scan):
                 raise RuntimeError(_("<b>Error: A different Wine version is already using the same Wine prefix.</b>"))
 
     def write_script(self, script_path: str, launch_ui_delegate: "LaunchUIDelegate") -> None:

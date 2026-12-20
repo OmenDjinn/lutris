@@ -44,6 +44,13 @@ def get_wrapper_script_location() -> str:
 WRAPPER_SCRIPT = get_wrapper_script_location()
 RUNNING_COMMANDS = set()
 
+# The game output kept in memory (for the log window and for error detection) is limited to roughly this
+# many characters; when it grows past 25% more than that, the oldest lines are dropped.
+MAX_LOG_CHARS = 4 * 1024 * 1024
+# The first part of the output is also kept when the rest is cut, because the start-up messages are where
+# the errors that Lutris looks for (see Game.process_return_codes) usually are.
+HEAD_LOG_CHARS = 256 * 1024
+
 
 class MonitoredCommand:
     """Exexcutes a commmand while keeping track of its state"""
@@ -88,12 +95,20 @@ class MonitoredCommand:
         self.cwd = self.get_cwd(cwd)
 
         self._stdout = io.StringIO()
+        self._stdout_chars = 0
+        self._stdout_head = ""
 
         self._title = title if title else command[0]
 
     @property
     def stdout(self) -> str:
         return self._stdout.getvalue()
+
+    @property
+    def stdout_for_error_scan(self) -> str:
+        """The output to look for known error messages in: the whole output, or when old output
+        was dropped, its start followed by the newest part."""
+        return self._stdout_head + self._stdout.getvalue()
 
     @property
     def game_process_has_exited(self) -> bool:
@@ -240,10 +255,36 @@ class MonitoredCommand:
         if not self.log_filter(line):
             return None
         self._stdout.write(line)
+        self._stdout_chars += len(line)
+        if self._stdout_chars > MAX_LOG_CHARS * 5 // 4:
+            self._trim_stdout()
+
+    def _trim_stdout(self) -> None:
+        """Drop the oldest output, so it can't grow without limit while a game runs"""
+        full = self._stdout.getvalue()
+        if not self._stdout_head:
+            head = full[:HEAD_LOG_CHARS]
+            self._stdout_head = head[: head.rfind("\n") + 1] if "\n" in head else head
+            self._stdout_head += "\n"
+        text = full[-MAX_LOG_CHARS:]
+        newline = text.find("\n")
+        if 0 <= newline < len(text) - 1:
+            text = text[newline + 1 :]
+        self._stdout = io.StringIO()
+        self._stdout.write(text)
+        self._stdout_chars = len(text)
 
     def log_handler_buffer(self, line: str) -> None:
         """Add the line to the associated LogBuffer object"""
         self.log_buffer.insert(self.log_buffer.get_end_iter(), line, -1)
+        excess = self.log_buffer.get_char_count() - MAX_LOG_CHARS
+        if excess > MAX_LOG_CHARS // 4:
+            # Cut at a line start when there is one, so no half line is left
+            cut = self.log_buffer.get_iter_at_offset(excess)
+            next_line = cut.copy()
+            if next_line.forward_line() and not next_line.is_end():
+                cut = next_line
+            self.log_buffer.delete(self.log_buffer.get_start_iter(), cut)
 
     def log_handler_console_output(self, line: str) -> None:
         """Print the line to stdout"""
