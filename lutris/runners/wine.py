@@ -1589,9 +1589,10 @@ class wine(Runner):
                 if has_gamescope and (proc.name or "").startswith("gamescope"):
                     gamescope_pids.add(pid)
 
-            uuid_pids = set(pid for pid in candidate_pids if Process(pid).environ.get("LUTRIS_GAME_UUID") == game_uuid)
+            # Only the processes that passed the folder test need their environment read
+            uuid_pids = set(pid for pid in folder_pids if Process(pid).has_environ_value("LUTRIS_GAME_UUID", game_uuid))
 
-            return (folder_pids & uuid_pids) | gamescope_pids
+            return uuid_pids | gamescope_pids
         else:
             return super().filter_game_pids(candidate_pids, game_uuid, game_folder)
 
