@@ -152,7 +152,10 @@ def main():
 
     returncode = None
     try:
-        process_pid = subprocess.Popen(args).pid
+        # Keep the Popen object alive: when it is collected, Popen.__del__ may waitpid() the
+        # child first and steal its exit status from our os.wait3() below.
+        process = subprocess.Popen(args)
+        process_pid = process.pid
     except FileNotFoundError:
         log("Failed to execute process '%s'. Check that the file exists" % " ".join(args))
         return
