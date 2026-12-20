@@ -5,44 +5,44 @@ gently tries to close other game processes when the main game has exited.
 """
 
 import ctypes
-import logging
 import os
+import shlex
 import signal
 import subprocess
 import sys
 import time
-from ctypes.util import find_library
 
-# Source-tree bootstrap: when this script lives at
-# <repo>/share/lutris/bin/lutris-wrapper, the `lutris` package is at
-# <repo>/lutris/ — which is not on the default Python sys.path unless
-# the parent process injected it via PYTHONPATH. Detect that layout
-# and prepend the repo root ourselves so the `from lutris...` imports
-# below resolve regardless of how we were launched. Installed and
-# AppImage layouts already have `lutris` on the default sys.path, so
-# this fallback is a no-op for them.
-_DEV_SOURCE_TREE = os.path.normpath(
-    os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..")
-)
-if (
-    os.path.isfile(os.path.join(_DEV_SOURCE_TREE, "lutris", "__init__.py"))
-    and _DEV_SOURCE_TREE not in sys.path
-):
-    sys.path.insert(0, _DEV_SOURCE_TREE)
-else:
-    _DEV_SOURCE_TREE = None
-
-from lutris.util.log import logger
-from lutris.util.process_watcher import ProcessWatcher
+# This script is started once per game and stays alive for the whole play session, so it only
+# imports the standard library: importing the `lutris` package would load PyGObject (and with it
+# asyncio and ssl) and cost about 9 MB of private memory for nothing.
 
 try:
     from setproctitle import setproctitle
 except ImportError:
     setproctitle = print
 
-if _DEV_SOURCE_TREE:
-    logger.setLevel(logging.DEBUG)
-    sys.dont_write_bytecode = True
+# Processes that are considered sufficiently self-managing by the
+# monitoring system. These are not considered game processes for
+# the purpose of determining if a game is still running and Lutris
+# will never attempt to send signals to these processes.
+# This is mostly a minor UX improvement where wine games will exit
+# faster if we let the wine processes tear themselves down.
+SYSTEM_PROCESSES = {
+    "wineserver",
+    "services.exe",
+    "winedevice.exe",
+    "plugplay.exe",
+    "explorer.exe",
+    "wineconsole",
+    "svchost.exe",
+    "rpcss.exe",
+    "rundll32.exe",
+    "mscorsvw.exe",
+    "iexplore.exe",
+    "winedbg.exe",
+    "tabtip.exe",
+    "conhost.exe",
+}
 
 PR_SET_CHILD_SUBREAPER = 36  # Value of the constant in prctl.h
 
@@ -76,13 +76,86 @@ def set_child_subreaper():
     Some init(1) frameworks (e.g., systemd(1)) employ a subreaper
     process for similar reasons.
     """
-    clib = ctypes.CDLL(find_library('c'))
+    clib = ctypes.CDLL(None)  # prctl() is in the C library, which every process has loaded
     prctl = clib.prctl
     prctl.restype = ctypes.c_int
     prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
     result = prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0, 0)
     if result == -1:
         print("PR_SET_CHILD_SUBREAPER is not supported by your kernel (Linux 3.4 and above)")
+
+
+class ProcessWatcher:
+    """Keeps track of the child processes of this process"""
+
+    def __init__(self, include_processes, exclude_processes):
+        """Create a process watcher.
+        Params:
+            exclude_processes (str or list): list of processes that shouldn't be monitored
+            include_processes (str or list): list of process that should be forced to be monitored
+        """
+        self.unmonitored_processes = (
+            self.parse_process_list(exclude_processes) | SYSTEM_PROCESSES
+        ) - self.parse_process_list(include_processes)
+
+    @staticmethod
+    def parse_process_list(process_list):
+        """Parse a process list that may be given as a string"""
+        if not process_list:
+            return set()
+        if isinstance(process_list, str):
+            process_list = shlex.split(process_list)
+        # process names from /proc only contain 15 characters
+        return {p[0:15] for p in process_list}
+
+    @staticmethod
+    def iterate_children(pid=None):
+        """Iterates through all descendants of a process (this process by default), as pids.
+        This is not accurate since not all processes are started by
+        lutris but are started by Systemd instead.
+        """
+        if pid is None:
+            pid = os.getpid()
+        task_dir = "/proc/%d/task/" % pid
+        try:
+            tids = os.listdir(task_dir)
+        except OSError:
+            return
+        for tid in tids:
+            try:
+                with open("%s%s/children" % (task_dir, tid), encoding="utf-8", errors="replace") as children_file:
+                    children = children_file.read().split()
+            except OSError:
+                continue
+            for child in children:
+                child_pid = int(child)
+                yield child_pid
+                yield from ProcessWatcher.iterate_children(child_pid)
+
+    @staticmethod
+    def get_name_and_state(pid):
+        """Returns the executable name and the state letter of a process, from one read of its stat file"""
+        try:
+            with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as stat_file:
+                stat = stat_file.readline()
+        except OSError:
+            return None, None
+        end = stat.rfind(")")
+        fields = stat[end + 1 :].split()
+        return stat[stat.find("(") + 1 : end], fields[0] if fields else None
+
+    def iterate_processes(self):
+        for pid in self.iterate_children():
+            name, state = self.get_name_and_state(pid)
+            if state == "Z":
+                continue
+
+            if name and name not in self.unmonitored_processes:
+                yield pid
+
+    def is_alive(self):
+        """Returns whether at least one watched process exists"""
+        return next(self.iterate_processes(), None) is not None
 
 
 def log(log_message):
@@ -136,15 +209,15 @@ def main():
     def hard_sig_handler(signum, _frame):
         log("Caught another signal, sending SIGKILL.")
         for _ in range(3):  # just in case we race a new process.
-            for child in watcher.iterate_children():
-                kill_pid(child.pid, sigkill=True)
+            for child_pid in watcher.iterate_children():
+                kill_pid(child_pid, sigkill=True)
 
     def sig_handler(signum, _frame):
         log("Caught signal %s" % signum)
         signal.signal(signal.SIGTERM, hard_sig_handler)
         signal.signal(signal.SIGINT, hard_sig_handler)
-        for child in watcher.iterate_children():
-            kill_pid(child.pid, signum == signal.SIGKILL)
+        for child_pid in watcher.iterate_children():
+            kill_pid(child_pid, signum == signal.SIGKILL)
         log("--terminated processes--")
 
     signal.signal(signal.SIGTERM, sig_handler)

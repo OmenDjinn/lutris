@@ -256,7 +256,6 @@ lutris/util/nvidia.py
 lutris/util/path_cache.py
 lutris/util/portals.py
 lutris/util/process.py
-lutris/util/process_watcher.py
 lutris/util/resources.py
 lutris/util/retroarch/core_config.py
 lutris/util/retroarch/firmware.py
