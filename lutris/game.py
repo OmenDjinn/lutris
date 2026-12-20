@@ -279,10 +279,15 @@ class Game:
 
     @property
     def has_log_window(self) -> bool:
-        """False in a client that was started only to run this game: there is no window to show its log in,
-        so the log buffer (a copy of the output) is only created if something asks for it."""
+        """False in a client that was started only to run a game and will quit when it ends, while its
+        main window is not shown: nothing can show the log then, so the log buffer (a copy of the output)
+        is not created at launch. Game.log_buffer still creates one when asked, and LutrisApplication does
+        that for the running games when the window is shown."""
         application = Gio.Application.get_default()
-        return not getattr(application, "quit_on_game_exit", False)
+        if not getattr(application, "quit_on_game_exit", False):
+            return True
+        window = getattr(application, "window", None)
+        return bool(window and window.get_visible())
 
     @property
     def formatted_playtime(self) -> str:

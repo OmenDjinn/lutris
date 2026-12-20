@@ -349,8 +349,16 @@ class LutrisApplication(Gtk.Application):
     def do_activate(self) -> None:  # pylint: disable=arguments-differ
         if not self.window:
             self.window = LutrisWindow(application=self)
+            self.window.connect("notify::visible", self.on_window_visibility_changed)
             screen = self.window.props.screen  # pylint: disable=no-member
             Gtk.StyleContext.add_provider_for_screen(screen, self.css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def on_window_visibility_changed(self, window: Gtk.Window, _pspec: Any) -> None:
+        """A client that only runs a game does not copy the game's output into a log buffer
+        (see Game.has_log_window). Once its window is shown, games that are already running need one."""
+        if window.get_visible():
+            for game in self.get_running_games():
+                _ = game.log_buffer
 
     def start_runtime_updates(self) -> None:
         if os.environ.get("LUTRIS_SKIP_INIT"):

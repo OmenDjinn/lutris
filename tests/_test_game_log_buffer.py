@@ -37,8 +37,8 @@ class TestLogBufferForLaunch(TestCase):
         self.game.runner = runner
         self.game.timer = MagicMock()
 
-    def start_game(self, quit_on_game_exit):
-        application = MagicMock(quit_on_game_exit=quit_on_game_exit)
+    def start_game(self, quit_on_game_exit, window=None):
+        application = MagicMock(quit_on_game_exit=quit_on_game_exit, window=window)
         with patch("lutris.game.Gio.Application.get_default", return_value=application):
             with patch("lutris.game.MonitoredCommand") as command_class:
                 self.game.start_game()
@@ -56,3 +56,56 @@ class TestLogBufferForLaunch(TestCase):
     def test_existing_log_buffer_is_still_used_without_a_window(self):
         self.game.log_buffer  # noqa: B018 - creating it is the point
         self.assertIs(self.start_game(quit_on_game_exit=True), LOG_BUFFERS[self.game.id])
+
+    def test_launch_only_client_with_a_hidden_window_makes_no_log_buffer(self):
+        window = MagicMock()
+        window.get_visible.return_value = False
+        self.assertIsNone(self.start_game(quit_on_game_exit=True, window=window))
+        self.assertNotIn(self.game.id, LOG_BUFFERS)
+
+    def test_launch_only_client_with_a_shown_window_makes_a_log_buffer(self):
+        window = MagicMock()
+        window.get_visible.return_value = True
+        log_buffer = self.start_game(quit_on_game_exit=True, window=window)
+        self.assertIsNotNone(log_buffer)
+        self.assertIs(LOG_BUFFERS[self.game.id], log_buffer)
+
+
+class TestWindowShown(TestCase):
+    """When the window of a launch-only client is shown, the running games get a log buffer."""
+
+    @staticmethod
+    def show_window(visible):
+        from lutris.gui.application import LutrisApplication
+
+        reads = []
+
+        class FakeGame:
+            @property
+            def log_buffer(self):
+                reads.append(self)
+
+        game = FakeGame()
+        application = MagicMock()
+        application.get_running_games.return_value = [game]
+        window = MagicMock()
+        window.get_visible.return_value = visible
+        LutrisApplication.on_window_visibility_changed(application, window, None)
+        return reads, game
+
+    def test_running_games_get_a_buffer_when_the_window_is_shown(self):
+        reads, game = self.show_window(True)
+        self.assertEqual(reads, [game])
+
+    def test_nothing_is_done_when_the_window_is_hidden(self):
+        reads, _game = self.show_window(False)
+        self.assertEqual(reads, [])
+
+    def test_a_buffer_made_while_the_game_runs_holds_the_earlier_output(self):
+        game = Game(None)
+        game.game_thread = MagicMock()
+        game.game_thread.stdout = "early\nlater\n"
+        self.addCleanup(LOG_BUFFERS.pop, game.id, None)
+        buffer = game.log_buffer
+        self.assertEqual(buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True), "early\nlater\n")
+        game.game_thread.set_log_buffer.assert_called_once_with(buffer)
