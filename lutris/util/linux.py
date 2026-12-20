@@ -1,5 +1,6 @@
 """Linux specific platform code"""
 
+import functools
 import json
 import os
 import platform
@@ -485,14 +486,24 @@ class LinuxSystem:  # pylint: disable=too-many-public-methods
         return not LINUX_SYSTEM.get_missing_lib_arch("VULKAN") and vkquery.is_vulkan_supported()
 
 
+@functools.cache
+def _parse_ldconfig_flags(flags: str) -> tuple[str, ...]:
+    """Split the flags of an ldconfig line. There are only a handful of distinct flag strings
+    in a whole ldconfig table, so the results are shared between all the libraries that use them."""
+    return tuple(flag.strip() for flag in flags.split(","))
+
+
 class SharedLibrary:
     """Representation of a Linux shared library"""
+
+    # A system has thousands of these objects, and LINUX_SYSTEM keeps them all.
+    __slots__ = ("flags", "name", "path")
 
     default_arch = "i386"
 
     def __init__(self, name: str, flags: str, path: str):
         self.name = name
-        self.flags = [flag.strip() for flag in flags.split(",")]
+        self.flags = _parse_ldconfig_flags(flags)
         self.path = path
 
     @classmethod

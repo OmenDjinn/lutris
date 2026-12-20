@@ -60,3 +60,30 @@ class TestLinuxSystem(TestCase):
 
         self.assertEqual(fs_type, "ntfs")
         read_process_output.assert_called_once_with(["blkid", "-o", "value", "-s", "TYPE", "/dev/sdc1"])
+
+
+class TestSharedLibrary(TestCase):
+    LINE = "\tlibfoo.so.1 (libc6,x86-64, OS ABI: Linux 3.2.0) => /usr/lib/libfoo.so.1"
+
+    def test_new_from_ldconfig_parses_the_line(self):
+        lib = linux.SharedLibrary.new_from_ldconfig(self.LINE.strip())
+        self.assertEqual(lib.name, "libfoo.so.1")
+        self.assertEqual(lib.path, "/usr/lib/libfoo.so.1")
+        self.assertEqual(list(lib.flags), ["libc6", "x86-64", "OS ABI: Linux 3.2.0"])
+        self.assertEqual(lib.basename, "libfoo")
+        self.assertEqual(lib.dirname, "/usr/lib")
+
+    def test_arch_comes_from_the_flags(self):
+        self.assertEqual(linux.SharedLibrary("a.so", "libc6,x86-64", "/a").arch, "x86_64")
+        self.assertEqual(linux.SharedLibrary("a.so", "libc6", "/a").arch, "i386")
+
+    def test_libraries_with_the_same_flags_share_them(self):
+        first = linux.SharedLibrary("a.so", "libc6,x86-64", "/a")
+        second = linux.SharedLibrary("b.so", "libc6,x86-64", "/b")
+        self.assertIs(first.flags, second.flags)
+
+    def test_a_library_has_no_instance_dict(self):
+        lib = linux.SharedLibrary("a.so", "libc6", "/a")
+        self.assertFalse(hasattr(lib, "__dict__"))
+        with self.assertRaises(AttributeError):
+            lib.something_else = 1
