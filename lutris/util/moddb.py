@@ -3,6 +3,7 @@
 import importlib
 import re
 import types
+from typing import Any
 
 from lutris.util.log import logger
 
@@ -24,12 +25,19 @@ def _try_import_moddb_library():
         return None
 
 
+# Default for ModDB(moddb_lib=...): import the library when a ModDB is made, not when this module is imported.
+# An explicit None still means "no library".
+_LOAD_LIBRARY: Any = object()
+
+
 class ModDB:
     def __init__(
         self,
-        moddb_lib: types.ModuleType = _try_import_moddb_library(),
+        moddb_lib: types.ModuleType | None = _LOAD_LIBRARY,
         parse_page_method: types.MethodType | None = None,
     ):
+        if moddb_lib is _LOAD_LIBRARY:
+            moddb_lib = _try_import_moddb_library()
         if moddb_lib is None:
             logger.warning(
                 "The moddb library is not available, though the installer"
