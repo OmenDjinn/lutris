@@ -278,6 +278,13 @@ class Game:
         return _log_buffer
 
     @property
+    def has_log_window(self) -> bool:
+        """False in a client that was started only to run this game: there is no window to show its log in,
+        so the log buffer (a copy of the output) is only created if something asks for it."""
+        application = Gio.Application.get_default()
+        return not getattr(application, "quit_on_game_exit", False)
+
+    @property
     def formatted_playtime(self) -> str:
         """Return a human-readable formatted play time"""
         return strings.get_formatted_playtime(self.playtime)
@@ -849,7 +856,7 @@ class Game:
             cwd=self.game_runtime_config.get("working_dir"),
             env=self.game_runtime_config["env"],
             term=self.game_runtime_config["terminal"],
-            log_buffer=self.log_buffer,
+            log_buffer=self.log_buffer if self.has_log_window else LOG_BUFFERS.get(self.id),
             include_processes=self.game_runtime_config["include_processes"],
             exclude_processes=self.game_runtime_config["exclude_processes"],
         )
