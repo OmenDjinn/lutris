@@ -188,7 +188,7 @@ def get_runners(runner_name: str) -> RunnerDict:
     session = requests.Session()
     session.headers = headers
     session.proxies = http.get_request_proxies(api_url)
-    response = session.get(api_url, headers=headers)
+    response = session.get(api_url, headers=headers, timeout=http.DEFAULT_TIMEOUT)
     return cast(RunnerDict, response.json())
 
 

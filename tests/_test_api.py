@@ -68,3 +68,12 @@ class TestApi(unittest.TestCase):
 
         version_info = api.get_default_runner_version_info("wine", "bogus-version")
         self.assertIsNone(version_info)
+
+    @patch("lutris.api.socket.getaddrinfo")
+    @patch("lutris.api.requests.Session")
+    def test_get_runners_sets_a_request_timeout(self, mock_session_class, mock_getaddrinfo):
+        mock_getaddrinfo.return_value = [(2, 1, 6, "", ("127.0.0.1", 443))]
+        mock_session = mock_session_class.return_value
+        mock_session.get.return_value.json.return_value = {"versions": []}
+        self.assertEqual(api.get_runners("wine"), {"versions": []})
+        self.assertEqual(mock_session.get.call_args.kwargs.get("timeout"), api.http.DEFAULT_TIMEOUT)
