@@ -280,6 +280,18 @@ class Game:
         return _log_buffer
 
     @property
+    def is_launch_only_client(self) -> bool:
+        """True in a client that was started only to run a game and will quit when it ends,
+        while its main window is not shown. Nothing can show the game's log then, so no log
+        buffer is created for the game at launch. Game.log_buffer still creates one when it
+        is needed later, and LutrisApplication does that for running games when the window is shown."""
+        application = Gio.Application.get_default()
+        if not getattr(application, "quit_on_game_exit", False):
+            return False
+        window = getattr(application, "window", None)
+        return not (window and window.get_visible())
+
+    @property
     def formatted_playtime(self) -> str:
         """Return a human-readable formatted play time"""
         return strings.get_formatted_playtime(self.playtime)
@@ -870,7 +882,7 @@ class Game:
             cwd=self.game_runtime_config.get("working_dir"),
             env=self.game_runtime_config["env"],
             term=self.game_runtime_config["terminal"],
-            log_buffer=self.log_buffer,
+            log_buffer=LOG_BUFFERS.get(self.id) if self.is_launch_only_client else self.log_buffer,
             include_processes=self.game_runtime_config["include_processes"],
             exclude_processes=self.game_runtime_config["exclude_processes"],
         )
