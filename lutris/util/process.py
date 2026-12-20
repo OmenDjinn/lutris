@@ -118,6 +118,18 @@ class Process:
             env_vars.append(line.split("=", 1))
         return dict(env_vars)
 
+    def has_environ_value(self, name: str, value: str) -> bool:
+        """Return True if the process' environment sets `name` to `value`; this gives the same answer as
+        `environ.get(name) == value` (the last entry wins if `name` is set twice), but does not build a dict
+        of the whole environment."""
+        text = "\x00%s\x00" % self._read_content("/proc/{}/environ".format(self.pid))
+        key = "\x00%s=" % name
+        start = text.rfind(key)
+        if start < 0:
+            return False
+        start += len(key)
+        return text[start : text.index("\x00", start)] == value
+
     @property
     def children(self):
         """Return the child processes of this process"""
