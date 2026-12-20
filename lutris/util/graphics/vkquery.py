@@ -8,6 +8,11 @@
 """Query Vulkan capabilities"""
 
 # Standard Library
+import functools
+import json
+import os
+import subprocess
+import sys
 from collections.abc import Sequence
 from ctypes import (
     CDLL,
@@ -25,9 +30,10 @@ from ctypes import (
     c_void_p,
     pointer,
 )
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
-from lutris.util import cache_single
+cache_single = functools.cache  # this file also runs as a stand-alone script, so it can't import lutris.util
+
 
 VkResult = c_int32  # enum (size == 4)
 VK_SUCCESS = 0
@@ -261,8 +267,7 @@ class VkPhysicalDeviceProperties(Structure):
     ]
 
 
-@cache_single
-def is_vulkan_supported() -> bool:
+def _is_vulkan_supported_inproc() -> bool:
     """
     Returns True iff vulkan library can be loaded, initialized,
     and reports at least one physical device available.
@@ -279,8 +284,7 @@ def is_vulkan_supported() -> bool:
     return result == VK_SUCCESS and dev_count.value > 0
 
 
-@cache_single
-def get_vulkan_api_version() -> int | None:
+def _get_vulkan_api_version_inproc() -> int | None:
     """
     Queries libvulkan to get the API version; if this library is missing
     it returns None. Returns an encoded Vulkan version integer; use
@@ -302,7 +306,7 @@ def get_vulkan_api_version() -> int | None:
     return version.value if result == VK_SUCCESS else None
 
 
-def get_device_info() -> list[DeviceInfo]:
+def _get_device_info_inproc() -> list[DeviceInfo]:
     """
     Returns a list of the physical devices known to Vulkan, represented as
     (name, api_version) named-tuples and the api_version numbers are encoded, so
@@ -407,3 +411,52 @@ def _get_vulkan() -> CDLL:
     vkEnumerateInstanceVersion.argtypes = [POINTER(c_uint32)]
 
     return vulkan
+
+
+def _query_in_process() -> dict[str, Any]:
+    """Asks the Vulkan loader everything we want to know. This loads libvulkan and the GPU driver
+    into the calling process (about 10 MB of private memory that is never given back)."""
+    supported = _is_vulkan_supported_inproc()
+    return {
+        "supported": supported,
+        "api_version": _get_vulkan_api_version_inproc(),
+        "devices": [list(d) for d in _get_device_info_inproc()] if supported else [],
+    }
+
+
+@cache_single
+def _query() -> dict[str, Any]:
+    """Runs the query in a short-lived child process, so that the GPU driver the Vulkan instance loads
+    (about 10 MB of private memory) is never mapped into the Lutris client. If the child fails for any
+    reason, the query is run in this process instead."""
+    if sys.executable:
+        try:
+            result = subprocess.run(
+                [sys.executable, "-I", os.path.abspath(__file__)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            data: dict[str, Any] = json.loads(result.stdout)
+            return data
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # fall back to asking in this process
+    return _query_in_process()
+
+
+def is_vulkan_supported() -> bool:
+    return bool(_query()["supported"])
+
+
+def get_vulkan_api_version() -> int | None:
+    version: int | None = _query()["api_version"]
+    return version
+
+
+def get_device_info() -> list[DeviceInfo]:
+    return [DeviceInfo(name, version) for name, version in _query()["devices"]]
+
+
+if __name__ == "__main__":
+    print(json.dumps(_query_in_process()))
