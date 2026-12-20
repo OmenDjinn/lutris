@@ -1,8 +1,12 @@
+import importlib.machinery
+import importlib.util
 import os
 import os.path
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 if os.path.isfile("share/lutris/bin/lutris-wrapper"):
@@ -176,3 +180,59 @@ class LutrisWrapperTestCase(unittest.TestCase):
             with open(return_code_path, encoding="utf-8") as return_code_file:
                 self.assertEqual(return_code_file.read(), "3")
             self.assertEqual(wrapper_proc.returncode, 3)
+
+
+def load_wrapper_module():
+    """Load the lutris-wrapper script as a module, without running main()"""
+    loader = importlib.machinery.SourceFileLoader("lutris_wrapper_under_test", lutris_wrapper_bin)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class ProcessWatcherTestCase(unittest.TestCase):
+    def test_process_scan(self):
+        "Test the wrapper's process scan: odd names, excluded names, zombies and missing processes"
+        sleep_bin = shutil.which("sleep")
+        if not sleep_bin:
+            self.skipTest("no sleep command")
+        wrapper = load_wrapper_module()
+        odd_name = "a (b) [c] d e f gh"  # longer than the 15 characters that /proc keeps
+        children = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.symlink(sleep_bin, os.path.join(tmpdir, odd_name))
+            odd = subprocess.Popen([os.path.join(tmpdir, odd_name), "30"])
+            children.append(odd)
+            zombie = subprocess.Popen(["true"])  # never waited for, so it stays a zombie
+            children.append(zombie)
+            try:
+                deadline = time.time() + 10
+                while wrapper.ProcessWatcher.get_name_and_state(zombie.pid)[1] != "Z":
+                    self.assertLess(time.time(), deadline, "the child did not become a zombie")
+                    time.sleep(0.05)
+                name, state = wrapper.ProcessWatcher.get_name_and_state(odd.pid)
+                self.assertEqual(name, odd_name[:15])
+                self.assertNotEqual(state, "Z")
+                self.assertEqual(wrapper.ProcessWatcher.get_name_and_state(2**30), (None, None))
+
+                # Only these two children are checked: the test runner may have others
+                def watched(include, exclude):
+                    return list(wrapper.ProcessWatcher(include, exclude).iterate_processes())
+
+                watcher = wrapper.ProcessWatcher([], [])
+                self.assertIn(zombie.pid, list(watcher.iterate_children()))
+                self.assertIn(odd.pid, watched([], []))
+                self.assertNotIn(zombie.pid, watched([], []))
+                self.assertTrue(watcher.is_alive())
+
+                self.assertNotIn(odd.pid, watched([], [odd_name]))
+                self.assertIn(odd.pid, watched([odd_name], [odd_name]))
+                # names from /proc are cut to 15 characters, so the list entries are cut too
+                self.assertNotIn(odd.pid, watched([], [odd_name[:15] + "xyz"]))
+                self.assertIn(odd.pid, watched([], [odd_name[:14]]))
+            finally:
+                for child in children:
+                    child.kill()
+                    child.wait()
+        self.assertNotIn(odd.pid, list(wrapper.ProcessWatcher([], []).iterate_processes()))
