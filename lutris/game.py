@@ -1068,8 +1068,13 @@ class Game:
 
         self.heartbeat = None
         if self.state != self.STATE_STOPPED:
-            logger.warning("Game still running (state: %s)", self.state)
-            self.stop()
+            if self.game_thread and self.game_thread.is_running:
+                logger.warning("Game still running (state: %s)", self.state)
+                self.stop()
+            else:
+                # The game's command has ended and was already stopped when its process exited;
+                # there is nothing left to stop, so just do the bookkeeping.
+                self.stop_game()
 
         # Check for post game script
         postexit_command = self.runner.system_config.get("postexit_command")
