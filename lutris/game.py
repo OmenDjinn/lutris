@@ -997,9 +997,19 @@ class Game:
             logger.warning("File descriptor no longer present, force quit the game")
             self.force_stop()
             return False
-        game_pids = self.get_game_pids()
+        prelaunch_running = bool(
+            self.prelaunch_executor and self.prelaunch_executor.is_running and self.prelaunch_executor.game_process
+        )
+        # Read once: the game thread can be stopped from another thread while we are in here.
+        game_thread_running = self.game_thread.is_running
+        # While the game's own process is alive, the other processes only matter when we are also waiting on a
+        # prelaunch script. Skip the scan of /proc in that case; the scan resumes as soon as game_thread ends.
+        if game_thread_running and not prelaunch_running:
+            game_pids = set()
+        else:
+            game_pids = self.get_game_pids()
         runs_only_prelaunch = False
-        if self.prelaunch_executor and self.prelaunch_executor.is_running and self.prelaunch_executor.game_process:
+        if prelaunch_running:
             runs_only_prelaunch = game_pids == {self.prelaunch_executor.game_process.pid}
 
         # Some runners (e.g. Steam) launch the game out-of-process via a
@@ -1008,16 +1018,16 @@ class Game:
         # runner keep the monitor alive across that window and for the whole
         # game lifetime, so beat() doesn't quit (or kill the game as "orphans")
         # prematurely. Returns False for normal runners (unchanged behaviour).
-        if not runs_only_prelaunch and self.runner.keep_game_alive(game_pids, self.game_thread.is_running):
+        if not runs_only_prelaunch and self.runner.keep_game_alive(game_pids, game_thread_running):
             return True
 
-        if runs_only_prelaunch or (not self.game_thread.is_running and not game_pids):
+        if runs_only_prelaunch or (not game_thread_running and not game_pids):
             logger.debug("Game thread stopped")
             self.on_game_quit()
             return False
 
         # If game thread stopped but orphan processes remain (e.g. gamescope), clean them up
-        if not self.game_thread.is_running and game_pids:
+        if not game_thread_running and game_pids:
             logger.debug("Game thread stopped but %d orphan processes remain, cleaning up", len(game_pids))
             self.runner.force_stop_game(game_pids)
             self.on_game_quit()
