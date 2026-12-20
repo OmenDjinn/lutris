@@ -175,26 +175,32 @@ class GameStore(GObject.Object):
         self.add_item(store_item)
 
     def add_item(self, store_item):
-        tree_iter = self.store.append(
-            (
-                store_item.id,
-                store_item.slug,
-                store_item.name,
-                store_item.sortname if store_item.sortname else store_item.name,
-                store_item.get_media_paths() if settings.SHOW_MEDIA else [],
-                store_item.year,
-                store_item.runner,
-                store_item.runner_text,
-                gtk_safe(store_item.platform),
-                store_item.lastplayed,
-                store_item.lastplayed_text,
-                store_item.installed,
-                store_item.installed_at,
-                store_item.installed_at_text,
-                store_item.playtime,
-                store_item.playtime_text,
-            )
+        row = (
+            store_item.id,
+            store_item.slug,
+            store_item.name,
+            store_item.sortname if store_item.sortname else store_item.name,
+            store_item.get_media_paths() if settings.SHOW_MEDIA else [],
+            store_item.year,
+            store_item.runner,
+            store_item.runner_text,
+            gtk_safe(store_item.platform),
+            store_item.lastplayed,
+            store_item.lastplayed_text,
+            store_item.installed,
+            store_item.installed_at,
+            store_item.installed_at_text,
+            store_item.playtime,
+            store_item.playtime_text,
         )
+        # Gtk.ListStore.append(row) and set(...) leak what they are given on PyGObject 3.58: a
+        # reference for each Python object (the MediaPath list) and a copy of each string. Filling
+        # the row one column at a time with set_value() does not, and the store is rebuilt on every
+        # view switch, search and zoom.
+        tree_iter = self.store.append()
+        for column, value in enumerate(row):
+            if value is not None:
+                self.store.set_value(tree_iter, column, value)
         self._rows_by_id[store_item.id] = Gtk.TreeRowReference(self.store, self.store.get_path(tree_iter))
 
     def add_preloaded_games(self, db_games, service_id):
