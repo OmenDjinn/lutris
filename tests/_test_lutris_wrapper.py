@@ -143,3 +143,36 @@ class LutrisWrapperTestCase(unittest.TestCase):
                     with open(return_code_path, encoding="utf-8") as return_code_file:
                         self.assertEqual(return_code_file.read(), expected_file)
                     self.assertEqual(wrapper_proc.returncode, expected_exit)
+
+    def test_return_code_of_a_child_that_exits_at_once(self):
+        "Test that the exit code is not lost when Popen is slow to return after the game has already exited"
+        # Slow down Popen() after the child exists, so the child is already a zombie when
+        # Popen() returns. If the wrapper drops its Popen object, Popen.__del__ reaps the
+        # child and the wrapper never sees the exit code.
+        sitecustomize = (
+            "import subprocess, time\n"
+            "_orig = subprocess.Popen._execute_child\n"
+            "def _slow(self, *args, **kwargs):\n"
+            "    _orig(self, *args, **kwargs)\n"
+            "    time.sleep(0.3)\n"
+            "subprocess.Popen._execute_child = _slow\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            if ":" in tmpdir:
+                self.skipTest("PYTHONPATH cannot hold a directory name with a colon")
+            with open(os.path.join(tmpdir, "sitecustomize.py"), "w", encoding="utf-8") as f:
+                f.write(sitecustomize)
+            return_code_path = os.path.join(tmpdir, "return-code")
+            env = os.environ.copy()
+            env["PYTHONPATH"] = ":".join([tmpdir] + sys.path)
+            env["LUTRIS_RETURN_CODE_FILE"] = return_code_path
+            wrapper_proc = subprocess.run(
+                [sys.executable, lutris_wrapper_bin, "title", "0", "0", "sh", "-c", "exit 3"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                env=env,
+                timeout=30,
+            )
+            with open(return_code_path, encoding="utf-8") as return_code_file:
+                self.assertEqual(return_code_file.read(), "3")
+            self.assertEqual(wrapper_proc.returncode, 3)
